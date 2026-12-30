@@ -31,7 +31,7 @@ const char HTML_HEAD[] PROGMEM = R"rawliteral(
 // --- ГЛАВНАЯ СТРАНИЦА ---
 void handleRoot() {
   DateTime now = rtc.now();
-  unsigned long upSec = millis() / 1000UL;
+  unsigned long daySec = (millis() - uptimeDayStartMs) / 1000UL;
 
   String ntpStr = "Никогда";
   if (firstNtpDone) {
@@ -39,11 +39,14 @@ void handleRoot() {
     ntpStr = (agoMin == 0) ? "Только что" : (String(agoMin) + " мин назад");
   }
 
+  uint8_t dispH = (handsMinutes / 60 == 0) ? 12 : (handsMinutes / 60);
+
   String html = FPSTR(HTML_HEAD);
   html += F("<h2>Первичные часы</h2><div class='box'>");
 
   html += "<div class='row'><span>Время:</span><span class='val'>" + String(now.hour()) + ":" + (now.minute() < 10 ? "0" : "") + String(now.minute()) + ":" + (now.second() < 10 ? "0" : "") + String(now.second()) + "</span></div>";
-  html += "<div class='row'><span>На стрелках:</span><span class='val'>" + String(handsMinutes / 60) + ":" + ((handsMinutes % 60) < 10 ? "0" : "") + String(handsMinutes % 60) + "</span></div>";
+  html += "<div class='row'><span>На стрелках:</span><span class='val'>" + String(dispH) + ":" + ((handsMinutes % 60) < 10 ? "0" : "") + String(handsMinutes % 60) + "</span></div>";
+ 
   if (cfg.nightMode > 0) {
     String nState = isNightTime(now.hour()) ? (cfg.nightMode == 2 ? "Активен (остановлены)" : "Активен (без догона)") : "Ожидание";
     html += "<div class='row'><span>Ночь (" + String(cfg.nightStart) + ":00–" + String(cfg.nightEnd) + ":00):</span><span class='val'>" + nState + "</span></div>";
@@ -54,14 +57,14 @@ void handleRoot() {
   if (WiFi.status() == WL_CONNECTED) {
     html += "<div class='row'><span>RSSI:</span><span class='val'>" + String(WiFi.RSSI()) + " dBm</span></div>";
   }
-  html += "<div class='row'><span>Uptime:</span><span class='val'>" + String(upSec / 86400UL) + " д " + String((upSec / 3600UL) % 24) + " ч " + String((upSec / 60UL) % 60) + " мин</span></div>";
+  html += "<div class='row'><span>Uptime:</span><span class='val'>" + String(uptimeDays) + " д " + String((daySec / 3600UL) % 24) + " ч " + String((daySec / 60UL) % 60) + " мин</span></div>";
   html += "<div class='row'><span>Причина перезагрузки:</span><span class='val'>" + ESP.getResetReason() + "</span></div>";
   html += "<div class='row'><span>Синхронизация NTP:</span><span class='val'>" + ntpStr + "</span></div>";
   html += "<div class='row'><span>Сбои DS1307 / Пробег стрелок:</span><span class='val'>" + String(rtcFails) + " / " + String(totalSteps) + " шаг.</span></div>";
   html += F("</div>");
 
   html += F("<div class='box'><h3>Подводка стрелок</h3><form action='/set' method='GET'>");
-  html += "<label>Часы на циферблате (0–11):</label><input type='number' name='h' min='0' max='11' value='" + String(handsMinutes / 60) + "'>";
+  html += "<label>Часы на циферблате (0–12):</label><input type='number' name='h' min='0' max='12' value='" + String(handsMinutes / 60) + "'>";
   html += "<label>Минуты на циферблате (0–59):</label><input type='number' name='m' min='0' max='59' value='" + String(handsMinutes % 60) + "'>";
   html += F("<button type='submit'>Сохранить положение стрелок</button></form>");
   html += F("<a href='/step'><button type='button' class='btn-sec'>Сделать 1 шаг вручную (+1 мин)</button></a></div>");
@@ -132,7 +135,7 @@ void handleResetStats() {
   totalSteps = 0;
   rtcFails = 0;
   saveStateToRTC();
-  server.sendHeader("Location", "/");
+  server.sendHeader("Location", "/settings");
   server.send(303);
 }
 
@@ -158,6 +161,18 @@ void handleSetRtc() {
 }
 
 void handleCfg() {
+  
+  // Если подключены к роутеру — возвращаемся на текущий IP (/), если настраиваем через ТД — на mDNS
+  String targetUrl = (WiFi.status() == WL_CONNECTED) ? "/" : "http://primaryclock.local";
+  String targetName = (WiFi.status() == WL_CONNECTED) ? "главную страницу" : "<b>primaryclock.local</b>";
+
+  String html = FPSTR(HTML_HEAD);
+  html += "<meta http-equiv='refresh' content='6;url=" + targetUrl + "'>"
+          "<div class='box'><h3>Настройки сохранены</h3>"
+          "<p>Устройство подключается к Wi-Fi. Переход на " + targetName + " через 6 секунд...</p>"
+          "<a href='" + targetUrl + "'><button type='button'>Перейти сейчас</button></a></div></body></html>";
+  server.send(200, "text/html", html);
+  
   if (server.hasArg("ssid")) {
     strncpy(cfg.ssid, server.arg("ssid").c_str(), sizeof(cfg.ssid) - 1);
     cfg.ssid[sizeof(cfg.ssid) - 1] = '\0';
@@ -177,9 +192,6 @@ void handleCfg() {
     }
     connectSta();
   }
-  String html = FPSTR(HTML_HEAD);
-  html += F("Настройки сохраненыУстройство подключается к Wi-Fi...На главную");
-  server.send(200, "text/html", html);
 }
 
 // --- ИНИЦИАЛИЗАЦИЯ ВЕБ-СЕРВЕРА ---
