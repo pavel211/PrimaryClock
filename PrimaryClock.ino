@@ -5,6 +5,7 @@
 #include <Wire.h>
 #include <RTClib.h>
 #include <time.h>
+#include <ESP8266mDNS.h>
 
 // ================= АППАРАТНЫЕ НАСТРОЙКИ (ESP-12F) =================
 const int RELAY1_PIN = 4;  // GPIO4  -> База ключа Реле 1
@@ -45,6 +46,8 @@ uint8_t  lastPolarity   = 0;
 uint32_t totalSteps     = 0;
 uint16_t rtcFails       = 0;
 
+uint32_t uptimeDays           = 0;
+unsigned long uptimeDayStartMs= 0;
 unsigned long lastTickMs      = 0;
 unsigned long lastNtpSyncMs   = 0;
 unsigned long lastWifiRetryMs = 0;
@@ -280,11 +283,18 @@ void setup() {
   startNtp();
 
   setupWebServer();
+
+  MDNS.begin(host_name);
 }
 
 void loop() {
   server.handleClient();
+  MDNS.update();
   unsigned long nowMs = millis();
+  if (nowMs - uptimeDayStartMs >= 86400000UL) { // Отсчёт полных суток
+    uptimeDayStartMs += 86400000UL;
+    uptimeDays++;
+  }
 
   manageWiFi(nowMs);
   updateStatusLed(nowMs);
